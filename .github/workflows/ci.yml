@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Build and format backend
+        run: |
+          dotnet build apps/backend/Netflix.slnx
+          dotnet format apps/backend/Netflix.slnx --no-restore --verify-no-changes
+      - name: Check module boundaries
+        shell: pwsh
+        run: ./tests/architecture/module-boundaries.ps1
+      - name: Test and build Angular
+        working-directory: apps/web
+        run: |
+          npm ci
+          npm run test -- --watch=false
+          npm run build
+      - name: Scan source and dependencies
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+      - name: Build and start Compose
+        run: |
+          docker compose up --build -d
+          curl --retry 30 --retry-connrefused --retry-all-errors --retry-delay 2 --fail --silent http://127.0.0.1:8080/health/ready
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          ./infra/seed.ps1
+          ./tests/integration/smoke.ps1
+      - name: Scan API image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: netflix-api
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Show Compose logs
+        if: failure()
+        run: docker compose logs --tail 60
+      - name: Stop Compose
+        if: always()
+        run: docker compose down

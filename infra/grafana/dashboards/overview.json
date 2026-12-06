@@ -1,0 +1,22 @@
+{
+  "uid": "netflix-local",
+  "title": "Netflix local overview",
+  "schemaVersion": 39,
+  "refresh": "10s",
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "API requests per second",
+      "gridPos": { "x": 0, "y": 0, "w": 16, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "rate(netflix_http_requests_total[1m])", "refId": "A" }]
+    },
+    {
+      "type": "stat",
+      "title": "Available API instances",
+      "gridPos": { "x": 16, "y": 0, "w": 8, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(up{job=\"netflix-api\"})", "refId": "A" }]
+    }
+  ]
+}

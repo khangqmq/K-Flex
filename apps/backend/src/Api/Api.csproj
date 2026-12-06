@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="../Platform/Platform.csproj" />
+    <ProjectReference Include="../Modules/Identity/Identity.csproj" />
+    <ProjectReference Include="../Modules/Billing/Billing.csproj" />
+    <ProjectReference Include="../Modules/Catalog/Catalog.csproj" />
+    <ProjectReference Include="../Modules/Search/Search.csproj" />
+    <ProjectReference Include="../Modules/Media/Media.csproj" />
+    <ProjectReference Include="../Modules/Playback/Playback.csproj" />
+    <ProjectReference Include="../Modules/Activity/Activity.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="StackExchange.Redis" Version="2.8.58" />
+  </ItemGroup>
+</Project>

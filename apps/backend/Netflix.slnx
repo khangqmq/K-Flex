@@ -1,0 +1,14 @@
+<Solution>
+  <Project Path="src/Api/Api.csproj" />
+  <Project Path="src/Worker/Worker.csproj" />
+  <Project Path="src/Platform/Platform.csproj" />
+  <Folder Name="/Modules/">
+    <Project Path="src/Modules/Identity/Identity.csproj" />
+    <Project Path="src/Modules/Billing/Billing.csproj" />
+    <Project Path="src/Modules/Catalog/Catalog.csproj" />
+    <Project Path="src/Modules/Search/Search.csproj" />
+    <Project Path="src/Modules/Media/Media.csproj" />
+    <Project Path="src/Modules/Playback/Playback.csproj" />
+    <Project Path="src/Modules/Activity/Activity.csproj" />
+  </Folder>
+</Solution>

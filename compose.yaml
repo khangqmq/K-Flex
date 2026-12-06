@@ -1,0 +1,120 @@
+name: netflix
+
+x-backend-environment: &backend-environment
+  ConnectionStrings__Postgres: Host=postgres;Database=netflix;Username=netflix;Password=netflix-local;Timeout=3;Command Timeout=5
+
+x-api: &api
+  image: netflix-api
+  build:
+    context: .
+    dockerfile: infra/backend.Dockerfile
+    target: api
+  environment:
+    <<: *backend-environment
+    ConnectionStrings__Redis: redis:6379
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+
+services:
+  proxy:
+    build:
+      context: .
+      dockerfile: infra/web.Dockerfile
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080"
+    depends_on:
+      - api
+      - api2
+
+  api: *api
+  api2: *api
+
+  worker:
+    build:
+      context: .
+      dockerfile: infra/backend.Dockerfile
+      target: worker
+    environment: *backend-environment
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: netflix
+      POSTGRES_PASSWORD: netflix-local
+      POSTGRES_DB: netflix
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U netflix -d netflix"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    image: postgres:17
+    environment:
+      PGHOST: postgres
+      PGUSER: netflix
+      PGPASSWORD: netflix-local
+      PGDATABASE: netflix
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./apps/backend/migrations:/migrations:ro
+      - ./infra/migrate.sh:/migrate.sh:ro
+    entrypoint: [sh, /migrate.sh]
+
+  redis:
+    image: redis:7.4-alpine
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  storage:
+    image: rustfs/rustfs:1.0.0-beta.9
+    environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_ACCESS_KEY: netflix-local
+      RUSTFS_SECRET_KEY: netflix-local-storage
+    volumes:
+      - storage-data:/data
+    ports:
+      - "127.0.0.1:${STORAGE_PORT:-9000}:9000"
+      - "127.0.0.1:${STORAGE_CONSOLE_PORT:-9001}:9001"
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:${MAILPIT_PORT:-8025}:8025"
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./infra/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    depends_on:
+      - prometheus
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes:
+      - ./infra/grafana:/etc/grafana/provisioning:ro
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+
+volumes:
+  postgres-data:
+  storage-data:
