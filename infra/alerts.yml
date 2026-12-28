@@ -1,0 +1,46 @@
+groups:
+  - name: kflex
+    rules:
+      - alert: KFlexHighApiErrorRate
+        expr: |
+          sum(increase(netflix_http_responses_total{class="5xx"}[5m]))
+          / clamp_min(sum(increase(netflix_http_responses_total[5m])), 1) > 0.05
+          and sum(increase(netflix_http_responses_total[5m])) >= 20
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "K-Flex API 5xx rate exceeds 5%." }
+      - alert: KFlexApiScrapeUnavailable
+        expr: up{job="netflix-api"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "A K-Flex API replica is unreachable." }
+      - alert: KFlexJobBacklog
+        expr: max(netflix_job_queue_ready) > 100 or max(netflix_job_queue_oldest_seconds) > 300
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "K-Flex ready jobs are accumulating or waiting too long." }
+      - alert: KFlexDatabaseDiskNearlyFull
+        expr: netflix_database_disk_used_ratio > 0.85
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "The filesystem backing PostgreSQL is more than 85% full." }
+      - alert: KFlexPaymentWebhookErrors
+        expr: max(netflix_payment_webhooks_last_24h{outcome="failed"}) > 0
+        labels: { severity: warning }
+        annotations: { summary: "A payment webhook failed to process in the last 24 hours." }
+      - alert: KFlexR2BudgetNearLimit
+        expr: |
+          (netflix_r2_projected_free_tier_ratio >= 0.8 and netflix_r2_budget_usd == 0)
+          or (netflix_r2_projected_monthly_usd >= 0.8 * netflix_r2_budget_usd and netflix_r2_budget_usd > 0)
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "Projected R2 usage is near the configured monthly budget." }
+      - alert: KFlexMonitoringUnavailable
+        expr: |
+          up{job="netflix-infrastructure"} == 0
+          or absent(netflix_database_disk_used_ratio)
+          or netflix_metrics_database_up == 0
+          or (netflix_r2_analytics_up == 0 and netflix_r2_monitoring_enabled == 1)
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "One or more K-Flex monitoring sources are unavailable." }

@@ -1,0 +1,62 @@
+<app-account-layout heading="Hồ sơ">
+  @if (!auth.accessToken()) {
+    @if (auth.busy()) {
+      <p class="notice" role="status">Đang kiểm tra phiên đăng nhập…</p>
+    } @else {
+      <div class="card">
+        <p>Đăng nhập để quản lý hồ sơ.</p>
+        <a class="button primary" routerLink="/login">Đăng nhập</a>
+      </div>
+    }
+  } @else {
+    @let result = profiles();
+    @let selected = api.active();
+    <section class="feature-card" aria-labelledby="profile-picker">
+      <div class="panel-heading">
+        <h2 id="profile-picker">Ai đang xem?</h2>
+        @if (result && result !== 'error') {
+          <span class="panel-status">{{ result.length }} / 3 hồ sơ</span>
+        }
+      </div>
+      <div class="panel-body">
+        @if (result === 'error') {
+          <p role="alert">Không tải được hồ sơ. Vui lòng tải lại trang.</p>
+        } @else if (result) {
+          <ul class="profile-cards">
+            @for (profile of result; track profile.id) {
+              <li>
+                <button type="button" class="button secondary" [attr.aria-pressed]="selected?.id === profile.id"
+                        (click)="choose(profile)">{{ profile.name }}</button>
+                <form (submit)="rename($event, profile, name.value)">
+                  <label>Tên hồ sơ <input #name [value]="profile.name" required maxlength="120"></label>
+                  <button class="button secondary" type="submit" [disabled]="saving()">Đổi tên</button>
+                  <button class="button secondary danger" type="button" [disabled]="saving() || result.length === 1"
+                          (click)="delete(profile)">Xóa hồ sơ</button>
+                </form>
+              </li>
+            }
+          </ul>
+        } @else {
+          <p role="status">Đang tải hồ sơ…</p>
+        }
+      </div>
+    </section>
+    @if (result && result !== 'error' && result.length < 3) {
+      <section class="card" aria-labelledby="add-profile">
+        <h2 id="add-profile">Thêm hồ sơ</h2>
+        <form class="profile-create" (submit)="create($event, newName)">
+          <label>Tên hồ sơ mới <input #newName required maxlength="120"></label>
+          <button class="button primary" type="submit" [disabled]="saving()">Thêm hồ sơ</button>
+        </form>
+      </section>
+    }
+    @if (error(); as message) { <p class="notice" role="alert">{{ message }}</p> }
+    @if (selected) {
+      <section class="card profile-library">
+        <h2>{{ selected.name }}</h2>
+        <app-profile-library [profileId]="selected.id" [watching]="true" />
+        <app-profile-library [profileId]="selected.id" />
+      </section>
+    }
+  }
+</app-account-layout>

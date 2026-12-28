@@ -10,7 +10,7 @@ internal sealed class InfrastructureHealthCheck(NpgsqlDataSource postgres, IConn
     public async Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context, CancellationToken cancellationToken = default)
     {
-        await using var probe = postgres.CreateCommand("SELECT 1 FROM platform.jobs LIMIT 1");
+        await using var probe = postgres.CreateCommand("SELECT platform.api_probe_jobs()");
         await probe.ExecuteScalarAsync(cancellationToken);
         await redis.GetDatabase().PingAsync().WaitAsync(cancellationToken);
         return HealthCheckResult.Healthy();

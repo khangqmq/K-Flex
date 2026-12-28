@@ -1,0 +1,10 @@
+{
+  "Rules": [
+    {
+      "ID": "postgres-seven-day-retention",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "postgres/" },
+      "Expiration": { "Days": 7 }
+    }
+  ]
+}

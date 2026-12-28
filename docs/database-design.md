@@ -7,6 +7,7 @@ Thiết kế cho ASP.NET Core API và worker nền dùng chung PostgreSQL. Phạ
 - Mỗi module sở hữu một schema. `platform` sở hữu hàng đợi; `playback` giữ phiên ngắn hạn trong Redis và chỉ dùng một sequence Postgres để cấp thứ tự phiên. Các module gọi hàm công khai và truyền cùng connection/transaction khi cần commit nguyên tử.
 - Mọi ID công khai dùng UUID ngẫu nhiên do backend sinh. ID bên ngoài giữ kiểu gốc và chỉ dùng nội bộ. Thời điểm dùng `timestamptz` và truyền UTC. Cột mặc định `NOT NULL`; dấu `?` cho phép NULL. `UQ` là unique, `FK` là khóa ngoại.
 - Cho phép FK liên schema với `ON DELETE RESTRICT` để cơ sở dữ liệu chặn bản ghi mồ côi. SQL, join, ghi và xoá dữ liệu đi qua module sở hữu bảng. Cascade chỉ dùng nội bộ schema. Áp dụng quy tắc này trong bài kiểm tra kiến trúc B7. [PostgreSQL constraints](https://www.postgresql.org/docs/current/ddl-constraints.html)
+- Hàm SQL công khai được khai báo trong migration dưới tên `schema.api_...`. Thân hàm thực hiện truy vấn trên bảng thuộc schema sở hữu và có thể gọi API công khai của schema khác. API và worker điều phối nghiệp vụ qua các hàm công khai, kể cả khi các thao tác dùng chung transaction. CI kiểm tra tham chiếu .NET, SQL xác định được khi biên dịch và thân hàm hoặc view trong migration, rồi báo đường dẫn và dòng có vi phạm. [Kiểm tra ranh giới module](../tests/architecture/module-boundaries.ps1)
 - Trạng thái dùng `text` với `CHECK` theo tập giá trị của bảng. Module cập nhật trạng thái với điều kiện trên trạng thái hiện tại trong transaction. Cấp role migration riêng và dùng truy vấn tham số hóa trong API và worker.
 
 ## Quan hệ chính
@@ -16,6 +17,7 @@ erDiagram
     accounts ||--|{ profiles : owns
     accounts ||--o{ refresh_families : opens
     refresh_families ||--o{ refresh_tokens : rotates
+    refresh_families ||--o{ access_tokens : issues
     accounts ||--o{ email_tokens : requests
     accounts ||--o| subscriptions : has
     profiles ||--o{ progress : records
@@ -24,6 +26,8 @@ erDiagram
     movies ||--o{ my_list : appears_in
     movies ||--o{ movie_genres : tagged
     genres ||--o{ movie_genres : groups
+    movies ||--o{ movie_countries : produced_in
+    countries ||--o{ movie_countries : groups
     movies ||--o{ list_items : appears_in
     lists ||--o{ list_items : contains
     movies ||--o| documents : indexed_as
@@ -40,6 +44,7 @@ Một phim có thể có nhiều asset. `movies.active_asset_id` chọn tối đ
 | `profiles` | `id uuid`, `account_id uuid`, `name text`, `created_at timestamptz` | PK `id`, FK `account_id → accounts`, tên sau trim dài 1–60 ký tự, index `(account_id, created_at DESC, id DESC)`. |
 | `refresh_families` | `id uuid`, `account_id uuid`, `created_at timestamptz`, `expires_at timestamptz`, `revoked_at timestamptz?` | PK `id`, FK `account_id → accounts`, index `(account_id)`. Một họ token cho mỗi lần đăng nhập. |
 | `refresh_tokens` | `id uuid`, `family_id uuid`, `token_hash bytea`, `issued_at timestamptz`, `used_at timestamptz?` | PK `id`, UQ `token_hash`, FK `family_id → refresh_families`, unique index riêng phần `(family_id) WHERE used_at IS NULL` giữ tối đa một token hiện hành. |
+| `access_tokens` | `token_hash bytea`, `family_id uuid`, `expires_at timestamptz` | PK `token_hash`, FK `family_id → refresh_families`, index `family_id` và `expires_at`. Token thường hết hạn sau 10 phút, hoặc ngay khi phiên bị thu hồi. |
 | `email_tokens` | `id uuid`, `account_id uuid`, `purpose text`, `token_hash bytea`, `key_version smallint`, `issued_at timestamptz`, `expires_at timestamptz`, `used_at timestamptz?` | PK `id`, UQ `token_hash`, FK `account_id → accounts`, index `(account_id, purpose)` và `(expires_at)`, purpose `verify_email/reset_password`, hạn sau thời điểm cấp. |
 | `audit_log` | `id uuid`, `account_id uuid?`, `event_type text`, `event_key text?`, `details jsonb`, `created_at timestamptz` | PK `id`, UQ `event_key` khi có giá trị, index `(account_id, created_at DESC, id DESC)`. ID tài khoản ở đây dùng để tra cứu nội bộ. Chỉ lưu chi tiết theo danh sách trường cho phép và gỡ liên kết tài khoản khi xoá. |
 
@@ -56,24 +61,28 @@ Một phim có thể có nhiều asset. `movies.active_asset_id` chọn tối đ
 
 Tài khoản mặc định Free. Premium áp dụng khi trạng thái là `active`, `cancel_at_period_end` hoặc `past_due` và thời gian hiện tại vẫn trước `paid_through_at`. Một lần thanh toán thất bại không kéo dài kỳ đã trả. Khi hết kỳ, quyền tự hết theo timestamp. Quay về từ checkout chỉ hiển thị trạng thái hiện có.
 
-Webhook xác minh chữ ký trước khi ghi event và enqueue job trong cùng transaction. Trả `2xx` sau commit, hoặc khi event trùng đã được nhận bền vững. Worker xử lý billing tuần tự ở bản đầu, lấy trạng thái hiện hành của subscription và invoice liên quan từ nhà cung cấp, rồi cập nhật trạng thái và đánh dấu event đã xử lý trong cùng transaction, có kiểm tra lease. Chỉ một sự kiện thanh toán đã xác minh kèm thông tin kỳ đã trả mới cấp thêm thời gian Premium. Sự kiện của subscription cũ không ghi đè subscription hiện tại. Khi chưa xác định được trạng thái bên nhà cung cấp, retry job và giữ quyền đã lưu. Event ID dùng để chống trùng và tạo khóa audit. Timestamps nhận webhook chỉ dùng theo dõi. [Stripe webhook delivery và event ordering](https://docs.stripe.com/webhooks)
+Webhook xác minh chữ ký trước khi ghi sự kiện. API kiểm tra trạng thái hiện hành của subscription dưới khóa tài khoản, ghi kết quả xử lý cùng phần cập nhật gói rồi trả `2xx` sau commit. Chỉ sự kiện thanh toán đã xác minh kèm thông tin kỳ đã trả mới cấp thêm thời gian Premium. Sự kiện của subscription cũ không ghi đè subscription hiện tại. Khi nhà cung cấp chưa phản hồi được, API ghi lỗi, giữ quyền đã lưu và trả `503` để Stripe gửi lại. Event ID dùng để chống trùng. [Stripe webhook delivery và event ordering](https://docs.stripe.com/webhooks)
 
-Khi xóa tài khoản, một transaction đánh dấu đang xóa, thu hồi phiên và enqueue job huỷ gói. Mọi đường cấp phiên hoặc checkout kiểm tra cờ này. Job dùng mã tham chiếu để huỷ gói có thể retry. Sau khi huỷ được xác nhận, gọi lần lượt các module dọn activity, phiên, hồ sơ, subscription và tài khoản trong một transaction. Webhook đến muộn cho tài khoản đang xóa hoặc đã xóa không cấp lại quyền. Xóa dữ liệu riêng khỏi Redis và lưu backup theo cửa sổ 7 ngày của A9.
+Luồng A8 khóa dòng tài khoản và subscription khi xác nhận xóa bằng mật khẩu. Với gói đang chạy, API kiểm tra trạng thái rồi yêu cầu Stripe sandbox hủy ngay. Sau khi nhà cung cấp xác nhận, các module dọn activity, phiên, hồ sơ, subscription và tài khoản trong cùng transaction PostgreSQL. Khi nhà cung cấp lỗi, transaction hoàn tác và người dùng có thể thử lại. Checkout, webhook và xóa tài khoản dùng cùng thứ tự khóa tài khoản và subscription. Cửa sổ giữ backup thuộc A9.
 
 ## Catalog và Search
 
 | Bảng | Cột | Ràng buộc và chỉ mục |
 |---|---|---|
-| `catalog.movies` | `id uuid`, `tmdb_id bigint?`, `title text`, `overview text`, `release_year smallint?`, `rating numeric(3,1)?`, `poster_path text?`, `backdrop_path text?`, `trailer_url text?`, `attribution text`, `active_asset_id uuid?`, `created_at timestamptz`, `updated_at timestamptz`, `deleted_at timestamptz?` | PK `id`, UQ `tmdb_id` khi có giá trị, điểm 0–10, index riêng phần `(created_at DESC, id DESC) WHERE deleted_at IS NULL`. FK `(id, active_asset_id) → media.assets(movie_id, id)`. |
+| `catalog.movies` | `id uuid`, `tmdb_id bigint?`, `title text`, `overview text`, `release_year smallint?`, `rating numeric(3,1)?`, `poster_path text?`, `backdrop_path text?`, `trailer_url text?`, `attribution text`, `source_url text?`, `editorial_override boolean`, `active_asset_id uuid?`, `created_at timestamptz`, `updated_at timestamptz`, `deleted_at timestamptz?` | PK `id`, UQ `tmdb_id` khi có giá trị, điểm 0–10, index riêng phần `(created_at DESC, id DESC) WHERE deleted_at IS NULL`. FK `(id, active_asset_id) → media.assets(movie_id, id)`. |
 | `catalog.genres` | `id uuid`, `tmdb_id bigint?`, `slug text`, `name text` | PK `id`, UQ `slug`, UQ `tmdb_id` khi có giá trị. |
 | `catalog.movie_genres` | `movie_id uuid`, `genre_id uuid` | PK `(movie_id, genre_id)`, hai FK về catalog, index `(genre_id, movie_id)` cho trang thể loại. |
+| `catalog.countries` | `code text`, `name text` | PK `code` gồm hai ký tự viết hoa theo ISO 3166-1 alpha-2. |
+| `catalog.movie_countries` | `movie_id uuid`, `country_code text` | PK `(movie_id, country_code)`, hai FK về catalog, index `(country_code, movie_id)`. |
 | `catalog.lists` | `id uuid`, `slug text`, `title text`, `display_order integer`, `refreshed_at timestamptz?` | PK `id`, UQ `slug`, index `(display_order, id)`. |
 | `catalog.list_items` | `list_id uuid`, `movie_id uuid`, `rank integer` | PK `(list_id, movie_id)`, hai FK về catalog, UQ `(list_id, rank)`, rank dương. |
-| `search.documents` | `movie_id uuid`, `title text`, `overview text`, `fts tsvector` | PK/FK `movie_id → catalog.movies`, GIN `fts`, GIN `title gin_trgm_ops`. |
+| `search.documents` | `movie_id uuid`, `title text`, `overview text`, `release_year smallint?`, `poster_path text?`, `fts tsvector` | PK/FK `movie_id → catalog.movies`, GIN cho `fts` và trigram cho `title`, `overview`. |
 
-`catalog` gọi `search` để upsert hoặc xóa document trong transaction chỉnh phim. Xóa phim khỏi danh mục bằng `deleted_at`, đồng thời gỡ asset đang phát và document. Activity giữ tham chiếu cho đến khi được dọn và ẩn phim đã xóa thông qua hàm đọc của catalog. Import TMDB nhận đủ dữ liệu trước khi thay danh sách trong một transaction. Import giữ nguyên cờ xoá và asset phát. Chỉ invalidate cache sau commit để giữ dữ liệu tốt gần nhất.
+Trigger `search.sync_movie_document` đồng bộ document trong cùng transaction với thao tác trên `catalog.movies`, kể cả khi nhập dữ liệu bằng SQL. Module Search chỉ truy vấn schema của mình. Xóa phim khỏi danh mục bằng `deleted_at`, đồng thời gỡ asset đang phát và document. Activity giữ tham chiếu cho đến khi được dọn và ẩn phim đã xóa thông qua hàm đọc của catalog. Import TMDB nhận đủ dữ liệu trước khi thay danh sách trong một transaction. Import giữ nguyên cờ xoá và asset phát. Chỉ invalidate cache sau commit để giữ dữ liệu tốt gần nhất.
 
-Search lọc ứng viên bằng full-text trên tên và mô tả hoặc trigram trên tên, cho điểm cao hơn khi khớp tên. Bắt đầu với cấu hình FTS `simple` cho tên đa ngôn ngữ. Xếp hạng ổn định theo `(score DESC, movie_id DESC)` trong mỗi truy vấn. [PostgreSQL pg_trgm](https://www.postgresql.org/docs/current/pgtrgm.html)
+Search lọc ứng viên bằng full-text và trigram trên tên và mô tả, cho điểm cao hơn khi khớp tên. Dùng cấu hình FTS `simple` cho tên đa ngôn ngữ. Xếp hạng theo `(score DESC, movie_id DESC)` và gắn cursor với truy vấn. [PostgreSQL pg_trgm](https://www.postgresql.org/docs/17/pgtrgm.html)
+
+`catalog.movies.content_type` có giá trị `movie` hoặc `series`, mặc định `movie` cho dữ liệu trước migration. Mỗi phim hoặc loạt phim có thể gắn với nhiều quốc gia sản xuất. Bộ lọc duyệt danh mục kết hợp loại, thể loại, quốc gia và năm phát hành, với thứ tự keyset theo ID phim.
 
 ## Media và Playback
 
@@ -82,9 +91,11 @@ Search lọc ứng viên bằng full-text trên tên và mô tả hoặc trigram
 | `media.assets` | `id uuid`, `movie_id uuid`, `source_key text`, `expected_bytes bigint`, `state text`, `master_playlist_key text?`, `duration_ms bigint?`, `error_code text?`, `upload_expires_at timestamptz`, `created_at timestamptz`, `updated_at timestamptz` | PK `id`, FK `movie_id → catalog.movies`, UQ `source_key` và `(movie_id, id)`. Kích thước và thời lượng phải dương. Asset `ready` phải có playlist và thời lượng. Index `(movie_id, created_at DESC, id DESC)` và `(upload_expires_at, id) WHERE state = 'pending_upload'`. |
 | `media.encryption_keys` (B10) | `asset_id uuid`, `key_ciphertext bytea`, `key_version smallint`, `created_at timestamptz` | PK/FK `asset_id → media.assets`. Ciphertext chứa nonce và thông tin xác thực, khóa mã hóa dùng để bọc key nằm ngoài PostgreSQL. |
 
-Chuyển trạng thái `pending_upload → uploaded → processing → ready`, `pending_upload → abandoned` khi quá 24 giờ và `processing → failed` khi hết lượt thử. Xác nhận upload sau khi kiểm tra object, đồng thời chuyển sang `uploaded` và enqueue job encode. Worker ghi output R2 theo `asset_id/lease_token`, rồi kiểm tra lease hiện hành trong transaction cập nhật `ready`, trỏ `active_asset_id` đến output đã hoàn chỉnh và đánh dấu job xong. Nếu đang encode lại một phim, bản đang phát vẫn tồn tại đến khi bản mới được công bố. Dọn prefix dở dang bằng job có thể chạy lại. Khi có upload đồng thời, chỉ xuất bản asset nếu phim vẫn hiện hành và asset mới hơn phiên bản đang phục vụ, so theo `(created_at, id)` dưới khóa của catalog.
+Chuyển trạng thái `pending_upload → uploaded → processing → ready`, `pending_upload → abandoned` khi quá 24 giờ và `processing → failed` khi hết lượt thử. Xác nhận upload sau khi kiểm tra object, đồng thời chuyển sang `uploaded` và enqueue đúng một job encode trong một câu SQL nguyên tử. Worker giữ lease 30 giây, gia hạn mỗi 10 giây và dừng lượt encode nếu mất lease. Nếu tiến trình chết, worker khác nhận lại job sau khi lease hết hạn. Lỗi tạm thời được thử tối đa ba lượt, với thời gian chờ 20 giây rồi 40 giây cộng jitter.
 
-Playback giữ phiên theo account, thiết bị, profile và asset trong Redis. Thao tác cấp/gia hạn nguyên tử loại phiên hết hạn và chặn thiết bị thứ ba. Mỗi lần bắt đầu xem cấp `playback_epoch` từ một sequence PostgreSQL. Giá trị nội bộ này tăng qua các lần Redis khởi động lại, còn heartbeat chỉ dùng Redis. Quyền cấp và gia hạn dựa trên entitlement hiện tại của `billing`.
+Mỗi lượt encode ghi output theo `asset_id/lease_token`. Chỉ lease còn hiệu lực được cập nhật `ready`, trỏ `active_asset_id` đến output đã hoàn chỉnh và đánh dấu job xong trong cùng transaction. Worker dọn prefix dở dang qua các bản ghi `media.encode_attempts` sau một phút ân hạn và quét lại sau năm phút để dọn object đến muộn. Khi container worker khởi động lại, worker dọn thư mục tạm còn sót từ lượt trước. Nếu đang encode lại một phim, bản đang phát vẫn tồn tại đến khi bản mới được công bố. Khi có upload đồng thời, chỉ xuất bản asset nếu phim vẫn hiện hành và asset mới hơn phiên bản đang phục vụ, so theo `(created_at, id)` dưới khóa của catalog. [Kiểm thử tranh job, SIGKILL và dọn HLS B3](../tests/integration/media.mjs)
+
+Playback giữ phiên theo account, thiết bị, profile và asset trong `redis-progress`. Thao tác cấp/gia hạn nguyên tử loại phiên hết hạn và chặn thiết bị thứ ba. Mỗi lần bắt đầu xem cấp `playback_epoch` từ một sequence PostgreSQL. API gộp các lần kiểm tra quyền xem vào cùng truy vấn PostgreSQL, với khoảng chờ gom lô 2 ms khi ít yêu cầu. Mỗi báo cáo hợp lệ gia hạn phiên và cập nhật bộ đệm bằng một thao tác Redis nguyên tử.
 
 ## Activity
 
@@ -93,7 +104,11 @@ Playback giữ phiên theo account, thiết bị, profile và asset trong Redis.
 | `progress` | `profile_id uuid`, `movie_id uuid`, `position_ms bigint`, `playback_epoch bigint`, `report_seq bigint`, `reported_at timestamptz`, `completed_at timestamptz?` | PK `(profile_id, movie_id)`, FK về profile và phim, vị trí và số thứ tự không âm, index `(profile_id, reported_at DESC, movie_id DESC) WHERE completed_at IS NULL`. |
 | `my_list` | `profile_id uuid`, `movie_id uuid`, `added_at timestamptz` | PK `(profile_id, movie_id)`, FK về profile và phim, index `(profile_id, added_at DESC, movie_id DESC)`. |
 
-Mỗi bản tin mang sequence do client tăng trong phiên đã được server cấp. Redis chỉ giữ bản lớn hơn theo `(playback_epoch, report_seq)` cho mỗi profile/phim, nên lần tua lùi vẫn được giữ nếu mới hơn. Phiên bắt đầu gần nhất được ưu tiên khi cùng hồ sơ mở cùng phim trên hai thiết bị. Khi xem tiếp, đọc cả Redis và Postgres, chọn theo cùng quy tắc. Worker flush theo lô mỗi 5 giây lúc đầu, upsert có điều kiện so phiên bản và chỉ bỏ cờ dirty sau commit nếu phiên bản trong Redis vẫn trùng snapshot đã ghi. Khi bản ghi chưa flush gần 30 giây, ngừng xác nhận thêm bản ghi tạm cho đến khi đệm hồi phục. Trong sự cố Redis, chỉ xác nhận ghi tiến độ nếu đã ghi bền vững trong giới hạn tải của Postgres. Kiểm chứng cửa sổ mất dữ liệu bằng test crash và đo tải B6.
+API trả `204` sau khi Redis nhận báo cáo. Bộ đệm giữ một bản cho mỗi cặp hồ sơ và phim. Cả Redis và PostgreSQL ưu tiên `(playback_epoch, report_seq)` lớn hơn, vì vậy một lần tua lùi mới hơn vẫn được giữ. Xem tiếp và trang Continue Watching đối chiếu bộ đệm với dữ liệu đã lưu, bao gồm trạng thái hoàn tất.
+
+Worker ghi tối đa 1.024 mục mỗi lô bằng một câu lệnh PostgreSQL. Worker xóa đúng phiên bản đã ghi sau khi commit và giữ các cập nhật đến trong lúc ghi. `redis-progress` dùng AOF đồng bộ đĩa mỗi giây, volume `progress-data` và chính sách `noeviction`. Khi Redis đầy hoặc gián đoạn, API trả `503` cho báo cáo chưa được nhận. Khi worker hoặc PostgreSQL gián đoạn, các mục đã nhận vẫn nằm trong Redis để ghi lại sau. [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/)
+
+CI kiểm tra xem tiếp trước khi flush, báo cáo sai thứ tự và phục hồi sau khi Redis bị dừng đột ngột. Bài đo tải gửi 5.000 báo cáo/giây qua proxy với hai API replica trong một project Compose riêng. Đặt `COMPOSE_PROJECT_NAME` theo mẫu `netflix-b6-check`, chọn `WEB_PORT` và mạng ingress riêng, khởi động `proxy` và `worker`, rồi chạy `node tests/integration/progress-load.mjs`. Script biên dịch bộ tạo tải Go trong Docker và kiểm tra p95 từ thời điểm gửi theo lịch, số phản hồi thành công, số lô PostgreSQL thực ghi và vị trí cuối cùng của từng hồ sơ thử nghiệm. [Kiểm thử tích hợp](../tests/integration/playback.mjs) · [Bài đo tải](../tests/integration/progress-load.mjs)
 
 ## Hàng đợi
 
@@ -117,4 +132,9 @@ Worker claim job đến hạn bằng `FOR UPDATE SKIP LOCKED`, chuyển sang `ru
 2. `catalog` và `search` cùng extension `pg_trgm`.
 3. `media`, rồi thêm FK `catalog.movies.active_asset_id` sau khi cả hai bảng đã tồn tại.
 4. `billing`, `activity` và sequence của `playback`.
-5. `media.encryption_keys` khi thực hiện B10. Đối soát B20 dùng cùng mô hình subscription.
+5. Hoàn thiện bản chiếu Search, tự đồng bộ từ Catalog và nạp lại dữ liệu phim hiện có.
+6. Thêm loại nội dung và quốc gia sản xuất vào Catalog.
+7. Thêm `catalog.movies.source_url` để lưu nguồn riêng của từng phim, cùng cột ghi công hiện có.
+8. Thêm `identity.access_tokens` cho phiên A1.
+9. Thêm `catalog.movies.editorial_override` để job TMDB giữ tên và mô tả admin đã chỉnh.
+10. `media.encryption_keys` khi thực hiện B10. Đối soát B20 dùng cùng mô hình subscription.

@@ -1,0 +1,76 @@
+x-media-production: &media-production
+  Media__Endpoint: ${R2_MEDIA_ENDPOINT:?production R2 media endpoint required}
+  Media__UploadEndpoint: ${R2_MEDIA_ENDPOINT:?production R2 media endpoint required}
+  Media__Bucket: ${R2_MEDIA_BUCKET:?production R2 media bucket required}
+  Media__AccessKey: ${R2_MEDIA_ACCESS_KEY:?production R2 media access key required}
+  Media__SecretKey: ${R2_MEDIA_SECRET_KEY:?production R2 media secret key required}
+  Media__Region: auto
+  Media__CreateBucket: "false"
+
+x-api-production: &api-production
+  <<: *media-production
+  ConnectionStrings__Postgres: ${POSTGRES_CONNECTION_STRING:?production database connection required}
+  Stripe__TestSecretKey: ${STRIPE_TEST_SECRET_KEY:?production Stripe sandbox key required}
+  Stripe__PremiumPriceId: ${STRIPE_PREMIUM_PRICE_ID:?production Stripe sandbox price required}
+  Stripe__WebhookSecret: ${STRIPE_WEBHOOK_SECRET:?production Stripe webhook secret required}
+  Stripe__PublicOrigin: ${PUBLIC_SITE_ORIGIN:?production public site origin required}
+
+services:
+  api:
+    build: !reset null
+    restart: unless-stopped
+    image: ${RELEASE_IMAGE_PREFIX:?release image prefix required}/api:${RELEASE_TAG:?release tag required}
+    environment:
+      <<: *api-production
+  api2:
+    build: !reset null
+    restart: unless-stopped
+    image: ${RELEASE_IMAGE_PREFIX:?release image prefix required}/api:${RELEASE_TAG:?release tag required}
+    environment:
+      <<: *api-production
+  worker:
+    build: !reset null
+    restart: unless-stopped
+    image: ${RELEASE_IMAGE_PREFIX:?release image prefix required}/worker:${RELEASE_TAG:?release tag required}
+    environment:
+      <<: *media-production
+      ConnectionStrings__Postgres: ${POSTGRES_CONNECTION_STRING:?production database connection required}
+      Mail__Host: ${SMTP_HOST:?production SMTP host required}
+      Mail__Port: ${SMTP_PORT:-587}
+      Mail__From: ${SMTP_FROM:?production SMTP sender required}
+      Mail__StartTls: "true"
+      Mail__PublicOrigin: ${PUBLIC_SITE_ORIGIN:?production public site origin required}
+  proxy:
+    build: !reset null
+    restart: unless-stopped
+    image: ${RELEASE_IMAGE_PREFIX:?release image prefix required}/proxy:${RELEASE_TAG:?release tag required}
+    volumes:
+      - ${NGINX_REAL_IP_CONFIG:-./infra/nginx-real-ip.conf}:/etc/nginx/conf.d/real-ip.conf:ro
+  postgres:
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?production database password required}
+  migrate:
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?production database password required}
+  storage:
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?production storage access key required}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?production storage secret required}
+  mailpit:
+    profiles: [local]
+  redis:
+    restart: unless-stopped
+  redis-catalog:
+    restart: unless-stopped
+  redis-progress:
+    restart: unless-stopped
+  prometheus:
+    restart: unless-stopped
+  monitor:
+    restart: unless-stopped
+    environment:
+      R2_MONITORING_ENABLED: ${R2_MONITORING_ENABLED:-true}
+  grafana:
+    restart: unless-stopped

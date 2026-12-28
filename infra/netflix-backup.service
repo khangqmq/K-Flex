@@ -1,0 +1,13 @@
+[Unit]
+Description=K-Flex PostgreSQL off-site backup
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=netflix
+WorkingDirectory=/opt/netflix/current
+Environment=COMPOSE_ENV_FILE=/opt/netflix/production.env
+EnvironmentFile=/opt/netflix/backup.env
+ExecStart=/bin/sh /opt/netflix/current/infra/backup.sh backup
+TimeoutStartSec=30min

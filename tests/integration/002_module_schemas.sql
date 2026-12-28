@@ -16,8 +16,6 @@ BEGIN
     INSERT INTO catalog.movies (id, title, overview, attribution)
     VALUES (test_movie_id, 'Interstellar', 'Test', 'Synthetic data'),
            (other_movie_id, 'Other title', '', 'Synthetic data');
-    INSERT INTO search.documents (movie_id, title, overview)
-    VALUES (test_movie_id, 'Interstellar', 'Test');
     IF NOT EXISTS (
         SELECT FROM search.documents
         WHERE movie_id = test_movie_id AND title % 'intersteller'

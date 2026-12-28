@@ -7,11 +7,17 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -24,9 +30,18 @@ jobs:
         run: |
           dotnet build apps/backend/Netflix.slnx
           dotnet format apps/backend/Netflix.slnx --no-restore --verify-no-changes
+          dotnet run --project tests/unit/BillingTransitions
       - name: Check module boundaries
         shell: pwsh
-        run: ./tests/architecture/module-boundaries.ps1
+        run: |
+          ./tests/architecture/module-boundaries.ps1
+          ./tests/architecture/module-boundaries.tests.ps1
+      - name: Check deployment shell syntax
+        run: |
+          sh -n infra/deploy.sh
+          sh -n infra/backup.sh
+          docker run --rm --entrypoint promtool --mount "type=bind,source=$PWD,target=/workspace,readonly" \
+            prom/prometheus:v3.5.0 test rules /workspace/tests/unit/alerts.yml
       - name: Test and build Angular
         working-directory: apps/web
         run: |
@@ -48,8 +63,27 @@ jobs:
       - name: Smoke test
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           ./infra/seed.ps1
+          node ./tests/unit/monitor.mjs
+          node ./tests/integration/monitoring.mjs
+          node ./tests/integration/backup.mjs
           ./tests/integration/smoke.ps1
+          Get-Content -Raw tests/integration/003_media_state.sql | docker compose exec -T postgres psql -X -U netflix -d netflix -v ON_ERROR_STOP=1
+          ./tests/integration/catalog.ps1
+          node ./tests/integration/catalog-edit.mjs
+          node ./tests/integration/cache-stampede.mjs
+          node ./tests/integration/tmdb.mjs
+          ./tests/integration/search.ps1
+          ./tests/unit/auth-rate-limit.ps1
+          node ./tests/integration/profiles.mjs
+          node ./tests/integration/account-deletion.mjs
+          node ./tests/integration/email-auth.mjs
+          node ./tests/integration/session-rotation.mjs
+          node ./tests/integration/playback.mjs
+          node ./tests/integration/media.mjs
+          node ./tests/integration/billing.mjs
+          ./tests/integration/auth.ps1
       - name: Scan API image
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -59,9 +93,114 @@ jobs:
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: '1'
+      - name: Scan worker image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: netflix-worker
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Scan proxy image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: netflix-proxy
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - name: Report third-party runtime image vulnerabilities
+        run: |
+          while IFS= read -r image; do
+            case "$image" in netflix-*) continue ;; esac
+            trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 0 "$image"
+          done < <(docker compose config --images | sort -u)
+      - name: Package verified images
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+        run: |
+          docker save netflix-api netflix-worker netflix-proxy | gzip -1 > "$RUNNER_TEMP/images.tar.gz"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+        with:
+          name: verified-images
+          path: ${{ runner.temp }}/images.tar.gz
+          retention-days: 1
+          compression-level: 0
       - name: Show Compose logs
         if: failure()
         run: docker compose logs --tail 60
       - name: Stop Compose
         if: always()
         run: docker compose down
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-images
+          path: ${{ runner.temp }}/images
+      - name: Publish the scanned images
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker load --input "$RUNNER_TEMP/images/images.tar.gz"
+          printf '%s\n' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
+          for service in api worker proxy; do
+            docker tag "netflix-$service" "$prefix/$service:$GITHUB_SHA"
+            docker push "$prefix/$service:$GITHUB_SHA"
+          done
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    needs: publish
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Deploy the verified release
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && "$DEPLOY_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]
+          [[ -n "$DEPLOY_SSH_KEY" && -n "$DEPLOY_KNOWN_HOSTS" ]]
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$work/id"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$work/known_hosts"
+          ssh_opts=(-i "$work/id" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$work/known_hosts")
+          root=/opt/netflix
+          release="$root/releases/$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          prefix="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tar -czf "$work/release.tgz" compose.yaml compose.production.yaml apps/backend/migrations \
+            infra/migrate.sh infra/prometheus.yml infra/alerts.yml infra/monitor.mjs infra/grafana infra/deploy.sh infra/backup.sh infra/nginx-real-ip.conf \
+            infra/backup-lifecycle.json infra/netflix-backup.service infra/netflix-backup.timer
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "Skipping superseded commit $GITHUB_SHA"
+            exit 0
+          fi
+          # The checked run identifiers and fixed deployment root are expanded on the runner.
+          # shellcheck disable=SC2029
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$release'"
+          scp "${ssh_opts[@]}" "$work/release.tgz" "$DEPLOY_USER@$DEPLOY_HOST:$release/release.tgz"
+          # shellcheck disable=SC2029
+          ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" \
+            "set -eu; cd '$release'; tar -xzf release.tgz; rm release.tgz; sh infra/deploy.sh '$root' '$prefix' '$GITHUB_SHA'"

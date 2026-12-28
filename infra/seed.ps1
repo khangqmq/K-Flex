@@ -1,4 +1,4 @@
-param([int]$StoragePort = 9000)
+param([int]$StoragePort = $(if ($env:STORAGE_PORT) { [int]$env:STORAGE_PORT } else { 9000 }))
 $ErrorActionPreference = 'Stop'
 
 function Invoke-Compose {
@@ -26,10 +26,13 @@ try {
     & $curl -fsS @signing -T $localFile "$bucket/fixtures/sample.mp4"
     if ($LASTEXITCODE -ne 0) { throw 'Could not upload the local video fixture' }
 
-    Get-Content -Raw "$PSScriptRoot/seed.sql" |
-        docker compose exec -T postgres psql -X -U netflix -d netflix -v ON_ERROR_STOP=1
-    if ($LASTEXITCODE -ne 0) { throw 'Could not seed PostgreSQL' }
-    Write-Output 'Seeded the sample title, sample job, and private MP4 fixture.'
+    foreach ($file in 'catalog.sql', 'seed.sql') {
+        Get-Content -Raw -Encoding UTF8 "$PSScriptRoot/$file" |
+            docker compose exec -T postgres psql -X -U netflix -d netflix -v ON_ERROR_STOP=1
+        if ($LASTEXITCODE -ne 0) { throw "Could not apply $file" }
+    }
+    Invoke-Compose exec -T worker dotnet Netflix.Worker.dll send-demo-mail
+    Write-Output 'Seeded the movie catalog, sample job, private MP4 fixture, and Mailpit email.'
 } finally {
     docker compose exec -T worker rm -f $workerFile
     if (Test-Path -LiteralPath $localFile) { Remove-Item -LiteralPath $localFile }

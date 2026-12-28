@@ -1,0 +1,101 @@
+@if (browsing) {
+  <section class="content browse">
+    @let selection = selected();
+    @let current = selection?.filters;
+    <h1>{{ current?.type === 'movie' ? 'Movies' : current?.type === 'series' ? 'Series' : 'Browse films' }}</h1>
+    @let result = page?.();
+    @let choices = filters?.();
+    @if (choices === 'error') {
+      <p role="alert">Filters could not be loaded.</p>
+    } @else if (choices) {
+      <div class="catalog-filters">
+        <label>Country
+          <select #country (change)="setFilter('country', country.value)">
+            <option value="" [selected]="!current?.country">All countries</option>
+            @for (option of choices.countries; track option.code) {
+              <option [value]="option.code" [selected]="current?.country === option.code">{{ option.name }}</option>
+            }
+          </select>
+        </label>
+        <label>Release year
+          <select #yearSelect (change)="setFilter('year', yearSelect.value)">
+            <option value="" [selected]="!current?.year">All years</option>
+            @for (year of choices.years; track year) {
+              <option [value]="year" [selected]="current?.year === year.toString()">{{ year }}</option>
+            }
+          </select>
+        </label>
+      </div>
+      <nav class="genres" aria-label="Filter films by genre">
+        <a routerLink="/movies" queryParamsHandling="merge" [queryParams]="{ genre: null, after: null, page: null }"
+           [attr.aria-current]="current?.genre ? null : 'page'">All genres</a>
+        @for (genre of choices.genres; track genre.slug) {
+          <a routerLink="/movies" queryParamsHandling="merge" [queryParams]="{ genre: genre.slug, after: null, page: null }"
+             [attr.aria-current]="current?.genre === genre.slug ? 'page' : null">{{ genre.name }}</a>
+        }
+      </nav>
+    }
+    @if (result === 'error') {
+      <p role="alert">Films could not be loaded. Please try again shortly.</p>
+    } @else if (result) {
+      @if (result.items.length) {
+        <app-movie-grid [movies]="result.items" />
+      } @else {
+        <p class="muted">No films in this selection.</p>
+      }
+      @if (result.items.length || selection?.after) {
+        <app-pagination [nextCursor]="result.nextCursor" />
+      }
+    } @else {
+      <p role="status">Loading films…</p>
+    }
+  </section>
+} @else {
+  @let collection = home?.();
+  @if (collection === 'error') {
+    <section class="content browse"><h1>Film catalog</h1><p role="alert">The catalog could not be loaded.</p></section>
+  } @else if (collection) {
+    @if (collection.rows[0]?.movies?.[0]; as featured) {
+      <section class="hero">
+        @if (featured.backdropPath || featured.posterPath; as art) {
+          <img class="hero-art" [src]="art" alt="" fetchpriority="high">
+        }
+        <div class="hero-copy content">
+          <p class="eyebrow">Featured film</p>
+          <h1>{{ featured.title }}</h1>
+          @if (featured.releaseYear) { <p class="film-year">{{ featured.releaseYear }}</p> }
+          <p class="synopsis">{{ featured.overview }}</p>
+          <a class="button primary" [routerLink]="['/movies', featured.id]">Film details <span aria-hidden="true">↗</span></a>
+        </div>
+      </section>
+    } @else {
+      <section class="content browse">
+        <h1>Film catalog</h1>
+        <a class="button secondary" routerLink="/movies">Browse all films</a>
+      </section>
+    }
+    <div class="content collections">
+      @if (collection.genres.length) {
+        <nav class="genres" aria-label="Browse by genre">
+          <a routerLink="/movies">All films</a>
+          @for (genre of collection.genres; track genre.slug) {
+            <a routerLink="/movies" [queryParams]="{ genre: genre.slug }">{{ genre.name }}</a>
+          }
+        </nav>
+      }
+      @if (activeProfile?.(); as profile) {
+        @for (id of [profile.id]; track id) {
+          <app-movie-recommendations [profileId]="id" />
+        }
+      }
+      @for (row of collection.rows; track row.slug) {
+        <section class="collection">
+          <h2>{{ row.title }}</h2>
+          <app-movie-grid [movies]="row.movies" />
+        </section>
+      }
+    </div>
+  } @else {
+    <section class="content browse"><h1>Film catalog</h1><p role="status">Loading films…</p></section>
+  }
+}

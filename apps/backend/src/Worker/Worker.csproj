@@ -2,6 +2,10 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../Platform/Platform.csproj" />
+    <ProjectReference Include="../Modules/Activity/Activity.csproj" />
+    <ProjectReference Include="../Modules/Catalog/Catalog.csproj" />
+    <ProjectReference Include="../Modules/Identity/Identity.csproj" />
+    <ProjectReference Include="../Modules/Media/Media.csproj" />
   </ItemGroup>
   <PropertyGroup>
     <OutputType>Exe</OutputType>

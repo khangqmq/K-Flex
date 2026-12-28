@@ -1,0 +1,37 @@
+@let current = profiles.active();
+<button #trigger type="button" class="profile-trigger" [attr.aria-expanded]="open()"
+        [attr.aria-controls]="open() ? 'profile-popup' : null" [attr.title]="current?.name ?? null"
+        (click)="toggle()">
+  <span class="profile-avatar" aria-hidden="true" [attr.data-tone]="current ? tone(current) : 0">
+    {{ current ? initial(current) : 'K' }}
+  </span>
+  <span class="profile-label">{{ current?.name ?? 'Profiles' }}</span>
+  <span class="profile-chevron" aria-hidden="true"></span>
+</button>
+@if (open()) {
+  <section id="profile-popup" class="profile-popup" aria-label="Profiles and account">
+    <div class="profile-options">
+      @let result = list();
+      @if (result === 'error') {
+        <p role="alert">Profiles could not be loaded.</p>
+        <button type="button" class="profile-option" (click)="load()">Try again</button>
+      } @else if (result) {
+        @for (profile of result; track profile.id) {
+          <button type="button" class="profile-option" [attr.aria-pressed]="profile.id === current?.id"
+                  (click)="choose(profile)">
+            <span class="profile-avatar" aria-hidden="true" [attr.data-tone]="tone(profile)">{{ initial(profile) }}</span>
+            <span class="profile-option-name">{{ profile.name }}</span>
+          </button>
+        }
+      } @else {
+        <p role="status">Loading profiles…</p>
+      }
+    </div>
+    <a class="profile-action" routerLink="/profiles" (click)="close()">Manage profiles <span aria-hidden="true">›</span></a>
+    <a class="profile-action" routerLink="/account" (click)="close()">Account <span aria-hidden="true">›</span></a>
+    <button type="button" class="profile-action profile-signout" [disabled]="auth.busy()" (click)="logout()">
+      Log out
+    </button>
+    @if (logoutError()) { <p role="alert">Could not log out. Try again.</p> }
+  </section>
+}

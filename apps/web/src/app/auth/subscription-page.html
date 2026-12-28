@@ -1,0 +1,75 @@
+<app-account-layout heading="Gói đăng ký">
+  @if (auth.accessToken()) {
+    @if (checkoutResult() === 'cancelled') {
+      <p class="notice" role="status">Bạn đã rời khỏi trang thanh toán.</p>
+    }
+    @if (subscription.hasValue()) {
+      @let plan = subscription.value();
+      <div class="feature-card">
+        <div class="panel-heading">
+          <div>
+            <p>Gói hiện tại</p>
+            <h2>{{ plan.premium ? 'Premium' : 'Miễn phí' }}</h2>
+          </div>
+          <span class="panel-status">{{ labels[plan.status] }}</span>
+        </div>
+        <div class="panel-body">
+          <p>{{ plan.premium ? 'Xem phim đầy đủ và trailer trên tối đa hai thiết bị cùng lúc.' : 'Xem trailer với gói miễn phí.' }}</p>
+          @if (plan.status === 'cancel_at_period_end' && plan.premium && plan.paidThroughAt; as paidThrough) {
+            <p role="status">Bạn vẫn dùng được Premium đến <strong>{{ formatDate(paidThrough) }}</strong>.</p>
+          } @else if (plan.premium && plan.paidThroughAt; as paidThrough) {
+            <p>Đã thanh toán đến <strong>{{ formatDate(paidThrough) }}</strong>.</p>
+          }
+          @if (checkoutResult() === 'success' && !plan.premium) {
+            <p role="status">Đang chờ xác nhận thanh toán từ Stripe.</p>
+            <button class="button secondary" type="button" (click)="subscription.reload()">Kiểm tra trạng thái</button>
+          }
+        </div>
+      </div>
+
+      @if (canCancel() || (!plan.premium && plan.checkoutAvailable)) {
+        <section class="card" aria-labelledby="manage-subscription">
+          <h2 id="manage-subscription">Quản lý gói</h2>
+          @if (canCancel()) {
+            <p>Hủy gia hạn và tiếp tục dùng Premium đến hết thời gian đã trả phí.</p>
+            <button class="button secondary" type="button" (click)="cancel()" [disabled]="busy()">Hủy Premium</button>
+          } @else {
+            <p>Checkout sẽ hiển thị giá và thông tin gói trước khi bạn xác nhận.</p>
+            @if (emailStatus.hasValue() && !emailVerified()) {
+              <p><a class="text-link" routerLink="/account">Xác thực email</a> để nâng cấp Premium.</p>
+            } @else if (emailStatus.error()) {
+              <p role="alert">Chưa tải được trạng thái xác thực email.</p>
+              <button class="button secondary" type="button" (click)="emailStatus.reload()">Thử lại</button>
+            }
+            <button class="button primary" type="button" (click)="checkout()"
+                    [disabled]="busy() || !emailVerified()">Nâng cấp Premium</button>
+          }
+          @if (billingError()) { <p role="alert">{{ billingError() }}</p> }
+        </section>
+      }
+      <aside class="notice test-payment" aria-label="Hướng dẫn thanh toán thử">
+        <strong>Thanh toán thử với Stripe</strong>
+        <p>Dùng thẻ test <strong class="card-number">4242 4242 4242 4242</strong>, ngày hết hạn trong tương lai và CVC bất kỳ gồm 3 chữ số. Không nhập thông tin thẻ thật.</p>
+      </aside>
+      <section class="card quick-links" aria-labelledby="quick-links">
+        <h2 id="quick-links">Liên kết nhanh</h2>
+        <a routerLink="/account">Cài đặt tài khoản <span aria-hidden="true">↗</span></a>
+        <a routerLink="/forgot-password">Đặt lại mật khẩu <span aria-hidden="true">↗</span></a>
+      </section>
+    } @else if (subscription.error()) {
+      <div class="card">
+        <p role="alert">Không thể tải thông tin gói đăng ký.</p>
+        <button class="button secondary" type="button" (click)="subscription.reload()">Thử lại</button>
+      </div>
+    } @else {
+      <p class="notice" role="status">Đang tải thông tin gói đăng ký…</p>
+    }
+  } @else if (auth.busy()) {
+    <p class="notice" role="status">Đang kiểm tra phiên đăng nhập…</p>
+  } @else {
+    <div class="card">
+      <p>Đăng nhập để xem và quản lý gói đăng ký của bạn.</p>
+      <a class="button primary" routerLink="/login" [queryParams]="{ next: 'subscription' }">Đăng nhập</a>
+    </div>
+  }
+</app-account-layout>

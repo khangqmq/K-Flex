@@ -796,8 +796,8 @@ Các việc xếp theo thứ tự nên làm. Cột "Cần xong trước" ghi nh�
 | 3.5 | Refresh token rotation và phát hiện token bị đánh cắp | B4 | 2.1 | Test dùng lại token cũ pass | | |
 | 3.6 | Giới hạn hồ sơ khi có request đồng thời | B5 | 2.3 | 10 request đồng thời, đúng 1 thành công | | |
 | 3.7 | Ghi tiến độ xem theo lô (write-behind) | B6 | 2.9 | Load test 5.000 lần ghi mỗi giây đạt yêu cầu | | |
-| 3.8 | Giới hạn 2 thiết bị và playback session | B8 | 2.9 | Thiết bị thứ ba bị từ chối | | |
-| 3.9 | Webhook thanh toán: chống trùng, chống sai thứ tự | B9 | 2.8 | Hai test nghiệm thu B9 pass | | |
+| 3.8 | Giới hạn 2 thiết bị và playback session | B8 | 2.9 | Thiết bị thứ ba bị từ chối, suất xem được giải phóng khi phiên hết hạn, gói hết hạn không gia hạn được phiên | | Hoàn thành ([kiểm thử tích hợp](../tests/integration/playback.mjs)) |
+| 3.9 | Webhook thanh toán: chống trùng, chống sai thứ tự | B9 | 2.8 | Chỉ kích hoạt một lần khi nhận 5 bản gửi, giữ trạng thái khi nhận sai thứ tự và thử lại khi lỗi | | Hoàn thành ([kiểm thử tích hợp](../tests/integration/billing.mjs)) |
 | 3.10 | Load test trang chủ trên production và công bố số đo | §9 | 3.1, 3.2 | Kết quả k6 commit vào repo, có số trước và sau tối ưu | | |
 | 3.11 | Test mọi mục bắt buộc trong danh sách bảo mật | §8 | Giai đoạn 2 | Mỗi mục bắt buộc có test hoặc ghi chú | | |
 
@@ -825,6 +825,6 @@ Chỉ bắt đầu khi giai đoạn 4 đã xong. Thứ tự tuỳ nhóm chọn.
 | 5.7 | Tracing | B16 | 1.5 | README có ảnh chụp một trace thật | | |
 | 5.8 | SLO và error budget | B17 | 2.11 | Dashboard hiển thị SLO và error budget còn lại | | |
 | 5.9 | Deploy không downtime | B18 | 2.12 | Load test trong lúc deploy không có request lỗi | | |
-| 5.10 | Gợi ý phim | B19 | 2.9 | Các test nghiệm thu B19 pass | | |
+| 5.10 | Gợi ý phim | B19 | 2.9 | Gợi ý riêng theo hồ sơ, có lý do, tải riêng và tự ẩn nếu lỗi | | Hoàn thành ([kiểm thử API](../tests/integration/profiles.mjs), [kiểm thử giao diện](../apps/web/src/app/app.spec.ts)) |
 | 5.11 | Đối soát thanh toán | B20 | 3.9 | Test webhook bị mất pass | | |
 | 5.12 | Quét OWASP ZAP trong CI | §8 | 1.3 | Bước quét chạy trong pipeline | | |

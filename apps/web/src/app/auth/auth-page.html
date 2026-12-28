@@ -1,0 +1,41 @@
+<section class="content browse auth-page">
+  <h1>{{ registering ? 'Create account' : 'Log in' }}</h1>
+  @if (confirmation(); as message) {
+    <p role="status">{{ message }}</p>
+    <a class="button primary" routerLink="/login">Log in</a>
+  } @else if (auth.accessToken()) {
+    <p>You are logged in.</p>
+    <a class="button primary" routerLink="/">Browse films</a>
+  } @else {
+    <form #form (submit)="submit($event, form)">
+      <label>Email <input type="email" name="email" autocomplete="username" required maxlength="254"></label>
+      <label>Password
+        <input type="password" name="password" [autocomplete]="registering ? 'new-password' : 'current-password'"
+               required [attr.minlength]="registering ? 12 : null" maxlength="128"
+               [attr.aria-describedby]="registering ? 'password-help' : null">
+      </label>
+      @if (registering) {
+        <small id="password-help" class="muted">Use at least 12 characters.</small>
+        <label>Profile name <input name="profileName" autocomplete="nickname" required maxlength="60"></label>
+      } @else {
+        <label class="remember"><input type="checkbox" name="rememberMe"> Remember me</label>
+      }
+      @if (error(); as message) {
+        <p role="alert">{{ message }}</p>
+      }
+      <button class="button primary" type="submit" [disabled]="submitting() || auth.busy()">
+        {{ registering ? 'Create account' : 'Log in' }}
+      </button>
+    </form>
+    @if (!registering) {
+      <p><a routerLink="/forgot-password">Forgot password?</a></p>
+    }
+    <p class="muted">
+      @if (registering) {
+        Already have an account? <a routerLink="/login">Log in</a>
+      } @else {
+        New to K-Flex? <a routerLink="/register">Create account</a>
+      }
+    </p>
+  }
+</section>

@@ -1,5 +1,5 @@
 # Media edge
 
-Production HLS is served from private Cloudflare R2 through an edge endpoint. The API grants and renews short-lived playback access. The edge validates access before serving a cached or stored segment. Uploads use presigned URLs to object storage. Local Compose uses an S3-compatible store.
+HLS is stored in a private bucket. The API grants and renews short-lived playback leases and authorizes every playlist, key, and segment request. Nginx receives an internal redirect to a short-lived signed object request after authorization. The browser uses the same signed playback path for playlists and their relative links. Playback responses are private and bypass edge caching.
 
-Implementation belongs with the Media and Playback features. Keep R2 private until the gateway can enforce access on both cache hits and misses.
+Production browser uploads use a presigned R2 PUT URL. Local Compose routes the corresponding signed PUT to RustFS. The application API authorizes the requests and handles metadata. Nginx and object storage handle transfer of playlists, keys and video segments. [Deployment configuration](../../docs/part-a-media-and-billing.md)

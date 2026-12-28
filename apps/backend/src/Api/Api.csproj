@@ -11,5 +11,6 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="StackExchange.Redis" Version="2.8.58" />
+    <EmbeddedResource Include="AuthRateLimit.lua" LogicalName="AuthRateLimit.lua" />
   </ItemGroup>
 </Project>
